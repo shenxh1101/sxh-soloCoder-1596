@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Save,
@@ -45,6 +45,7 @@ export default function SupplierForm() {
     deleteQualification,
     addEvaluation,
     getLatestEvaluation,
+    suppliers,
   } = useSupplierStore();
 
   const [formData, setFormData] = useState({
@@ -59,7 +60,7 @@ export default function SupplierForm() {
   });
 
   const [qualifications, setQualifications] = useState<QualificationFormData[]>([]);
-  const [showQualificationForm, setShowQualificationForm] = useState(false);
+  const [showQualificationForm, setShowQualificationForm] = useState(!isEdit);
   const [qualFormData, setQualFormData] = useState<QualificationFormData>({
     type: 'business_license',
     name: '',
@@ -77,6 +78,10 @@ export default function SupplierForm() {
     cooperationScore: 8,
     comment: '',
   });
+
+  const originalQualificationIds = useRef<string[]>([]);
+  const originalEvalData = useRef<EvaluationFormData | null>(null);
+  const evalModified = useRef(false);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -96,31 +101,38 @@ export default function SupplierForm() {
         });
 
         const quals = getQualificationsBySupplierId(id);
-        setQualifications(
-          quals.map((q) => ({
-            id: q.id,
-            type: q.type,
-            name: q.name,
-            certificateNo: q.certificateNo,
-            issueDate: q.issueDate,
-            expiryDate: q.expiryDate,
-            attachment: q.attachment,
-            attachmentName: q.attachmentName,
-          }))
-        );
+        const qualData = quals.map((q) => ({
+          id: q.id,
+          type: q.type,
+          name: q.name,
+          certificateNo: q.certificateNo,
+          issueDate: q.issueDate,
+          expiryDate: q.expiryDate,
+          attachment: q.attachment,
+          attachmentName: q.attachmentName,
+        }));
+        setQualifications(qualData);
+        originalQualificationIds.current = quals.map((q) => q.id);
 
         const latestEval = getLatestEvaluation(id);
         if (latestEval) {
-          setEvalData({
+          const evalInit = {
             qualityScore: latestEval.qualityScore,
             deliveryScore: latestEval.deliveryScore,
             cooperationScore: latestEval.cooperationScore,
             comment: latestEval.comment,
-          });
+          };
+          setEvalData(evalInit);
+          originalEvalData.current = evalInit;
         }
       }
     }
   }, [isEdit, id, getSupplierById, getQualificationsBySupplierId, getLatestEvaluation]);
+
+  const handleEvalChange = (field: keyof EvaluationFormData, value: number | string) => {
+    setEvalData((prev) => ({ ...prev, [field]: value }));
+    evalModified.current = true;
+  };
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
@@ -138,6 +150,12 @@ export default function SupplierForm() {
     if (isEdit && id) {
       updateSupplier(id, formData);
 
+      const currentQualIds = qualifications.filter((q) => q.id).map((q) => q.id!);
+      const deletedIds = originalQualificationIds.current.filter(
+        (origId) => !currentQualIds.includes(origId)
+      );
+      deletedIds.forEach((deletedId) => deleteQualification(deletedId));
+
       qualifications.forEach((qual) => {
         if (qual.id) {
           updateQualification(qual.id, qual);
@@ -146,17 +164,35 @@ export default function SupplierForm() {
         }
       });
 
-      if (showEvalForm || evalData.comment) {
+      const hasEvalContent = evalData.qualityScore > 0 || evalData.comment.trim() !== '';
+      const didEvalChange =
+        originalEvalData.current === null ||
+        evalData.qualityScore !== originalEvalData.current.qualityScore ||
+        evalData.deliveryScore !== originalEvalData.current.deliveryScore ||
+        evalData.cooperationScore !== originalEvalData.current.cooperationScore ||
+        evalData.comment !== originalEvalData.current.comment;
+
+      if (hasEvalContent && evalModified.current && didEvalChange) {
         addEvaluation({ ...evalData, supplierId: id });
       }
 
       navigate(`/suppliers/${id}`);
     } else {
-      const newSupplier = {
+      const newSupplier = addSupplier({
         ...formData,
         rating: formData.rating as SupplierRating,
-      };
-      addSupplier(newSupplier);
+      });
+
+      if (newSupplier) {
+        qualifications.forEach((qual) => {
+          addQualification({ ...qual, supplierId: newSupplier.id });
+        });
+
+        if (evalData.qualityScore > 0 || evalData.comment.trim() !== '') {
+          addEvaluation({ ...evalData, supplierId: newSupplier.id });
+        }
+      }
+
       navigate('/suppliers');
     }
   };
@@ -179,10 +215,6 @@ export default function SupplierForm() {
   };
 
   const handleRemoveQualification = (index: number) => {
-    const qual = qualifications[index];
-    if (qual.id) {
-      deleteQualification(qual.id);
-    }
     setQualifications(qualifications.filter((_, i) => i !== index));
   };
 
@@ -349,246 +381,253 @@ export default function SupplierForm() {
           </div>
         </div>
 
-        {isEdit && (
-          <>
-            <div className="card p-6 mb-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-gray-900">
-                  资质证书
-                </h2>
+        <div className="card p-6 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-gray-900">
+              资质证书
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowQualificationForm(true)}
+              className="btn-primary text-sm"
+            >
+              <Plus className="w-4 h-4" />
+              添加资质
+            </button>
+          </div>
+
+          {qualifications.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">
+              <p>暂无资质证书，点击上方按钮添加</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {qualifications.map((qual, index) => (
+                <div
+                  key={index}
+                  className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
+                >
+                  <div>
+                    <p className="font-medium text-gray-900">{qual.name}</p>
+                    <p className="text-sm text-gray-500">
+                      {QUALIFICATION_TYPE_LABELS[qual.type]} · 到期:{' '}
+                      {qual.expiryDate}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveQualification(index)}
+                    className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {showQualificationForm && (
+            <div className="mt-4 p-4 bg-blue-50 rounded-lg border border-blue-100">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-medium text-gray-900">添加资质证书</h3>
                 <button
                   type="button"
-                  onClick={() => setShowQualificationForm(true)}
+                  onClick={() => setShowQualificationForm(false)}
+                  className="p-1 text-gray-400 hover:text-gray-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="label text-xs">资质类型</label>
+                  <select
+                    className="select text-sm"
+                    value={qualFormData.type}
+                    onChange={(e) =>
+                      setQualFormData({
+                        ...qualFormData,
+                        type: e.target.value as QualificationType,
+                      })
+                    }
+                  >
+                    {Object.entries(QUALIFICATION_TYPE_LABELS).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label className="label text-xs">证书名称</label>
+                  <input
+                    type="text"
+                    className="input text-sm"
+                    value={qualFormData.name}
+                    onChange={(e) =>
+                      setQualFormData({
+                        ...qualFormData,
+                        name: e.target.value,
+                      })
+                    }
+                    placeholder="证书名称"
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">证书编号</label>
+                  <input
+                    type="text"
+                    className="input text-sm"
+                    value={qualFormData.certificateNo}
+                    onChange={(e) =>
+                      setQualFormData({
+                        ...qualFormData,
+                        certificateNo: e.target.value,
+                      })
+                    }
+                    placeholder="证书编号"
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">发证日期</label>
+                  <input
+                    type="date"
+                    className="input text-sm"
+                    value={qualFormData.issueDate}
+                    onChange={(e) =>
+                      setQualFormData({
+                        ...qualFormData,
+                        issueDate: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">到期日期</label>
+                  <input
+                    type="date"
+                    className="input text-sm"
+                    value={qualFormData.expiryDate}
+                    onChange={(e) =>
+                      setQualFormData({
+                        ...qualFormData,
+                        expiryDate: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="label text-xs">附件上传</label>
+                  <label className="flex items-center justify-center gap-2 px-3 py-2 bg-white border border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-primary-500 transition-colors text-sm text-gray-600">
+                    <Upload className="w-4 h-4" />
+                    {qualFormData.attachmentName || '选择文件'}
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept="image/*,.pdf"
+                      onChange={handleFileUpload}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleAddQualification}
                   className="btn-primary text-sm"
                 >
-                  <Plus className="w-4 h-4" />
-                  添加资质
+                  确认添加
                 </button>
               </div>
-
-              {qualifications.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  <p>暂无资质证书，点击上方按钮添加</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {qualifications.map((qual, index) => (
-                    <div
-                      key={index}
-                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg"
-                    >
-                      <div>
-                        <p className="font-medium text-gray-900">{qual.name}</p>
-                        <p className="text-sm text-gray-500">
-                          {QUALIFICATION_TYPE_LABELS[qual.type]} · 到期:{' '}
-                          {qual.expiryDate}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveQualification(index)}
-                        className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {showQualificationForm && (
-                <div className="mt-4 p-4 bg-blue-50 rounded-lg border border-blue-100">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="font-medium text-gray-900">添加资质证书</h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowQualificationForm(false)}
-                      className="p-1 text-gray-400 hover:text-gray-600"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="label text-xs">资质类型</label>
-                      <select
-                        className="select text-sm"
-                        value={qualFormData.type}
-                        onChange={(e) =>
-                          setQualFormData({
-                            ...qualFormData,
-                            type: e.target.value as QualificationType,
-                          })
-                        }
-                      >
-                        {Object.entries(QUALIFICATION_TYPE_LABELS).map(
-                          ([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          )
-                        )}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="label text-xs">证书名称</label>
-                      <input
-                        type="text"
-                        className="input text-sm"
-                        value={qualFormData.name}
-                        onChange={(e) =>
-                          setQualFormData({
-                            ...qualFormData,
-                            name: e.target.value,
-                          })
-                        }
-                        placeholder="证书名称"
-                      />
-                    </div>
-                    <div>
-                      <label className="label text-xs">证书编号</label>
-                      <input
-                        type="text"
-                        className="input text-sm"
-                        value={qualFormData.certificateNo}
-                        onChange={(e) =>
-                          setQualFormData({
-                            ...qualFormData,
-                            certificateNo: e.target.value,
-                          })
-                        }
-                        placeholder="证书编号"
-                      />
-                    </div>
-                    <div>
-                      <label className="label text-xs">发证日期</label>
-                      <input
-                        type="date"
-                        className="input text-sm"
-                        value={qualFormData.issueDate}
-                        onChange={(e) =>
-                          setQualFormData({
-                            ...qualFormData,
-                            issueDate: e.target.value,
-                          })
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label className="label text-xs">到期日期</label>
-                      <input
-                        type="date"
-                        className="input text-sm"
-                        value={qualFormData.expiryDate}
-                        onChange={(e) =>
-                          setQualFormData({
-                            ...qualFormData,
-                            expiryDate: e.target.value,
-                          })
-                        }
-                      />
-                    </div>
-                    <div>
-                      <label className="label text-xs">附件上传</label>
-                      <label className="flex items-center justify-center gap-2 px-3 py-2 bg-white border border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-primary-500 transition-colors text-sm text-gray-600">
-                        <Upload className="w-4 h-4" />
-                        {qualFormData.attachmentName || '选择文件'}
-                        <input
-                          type="file"
-                          className="hidden"
-                          accept="image/*,.pdf"
-                          onChange={handleFileUpload}
-                        />
-                      </label>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={handleAddQualification}
-                      className="btn-primary text-sm"
-                    >
-                      确认添加
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
+          )}
+        </div>
 
-            <div className="card p-6 mb-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-gray-900">
-                  合作评价
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowEvalForm(!showEvalForm)}
-                  className="btn-secondary text-sm"
-                >
-                  <Star className="w-4 h-4" />
-                  {showEvalForm ? '收起' : '添加评价'}
-                </button>
+        <div className="card p-6 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-gray-900">
+              合作评价
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setShowEvalForm(!showEvalForm);
+                if (!showEvalForm) {
+                  evalModified.current = false;
+                }
+              }}
+              className="btn-secondary text-sm"
+            >
+              <Star className="w-4 h-4" />
+              {showEvalForm ? '收起' : isEdit ? '修改评价' : '添加评价'}
+            </button>
+          </div>
+
+          {showEvalForm && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-4">
+                {[
+                  {
+                    key: 'qualityScore' as const,
+                    label: '质量评分',
+                    value: evalData.qualityScore,
+                  },
+                  {
+                    key: 'deliveryScore' as const,
+                    label: '交期评分',
+                    value: evalData.deliveryScore,
+                  },
+                  {
+                    key: 'cooperationScore' as const,
+                    label: '配合度评分',
+                    value: evalData.cooperationScore,
+                  },
+                ].map((item) => (
+                  <div key={item.key}>
+                    <label className="label">{item.label}</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min="1"
+                        max="10"
+                        value={item.value}
+                        onChange={(e) =>
+                          handleEvalChange(item.key, parseInt(e.target.value))
+                        }
+                        className="flex-1"
+                      />
+                      <span className="w-8 text-center font-semibold text-primary-600">
+                        {item.value}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
+              <div>
+                <label className="label">评价内容</label>
+                <textarea
+                  className="input min-h-24"
+                  value={evalData.comment}
+                  onChange={(e) =>
+                    handleEvalChange('comment', e.target.value)
+                  }
+                  placeholder="请输入合作评价..."
+                />
+              </div>
+            </div>
+          )}
 
-              {showEvalForm && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-3 gap-4">
-                    {[
-                      {
-                        key: 'qualityScore',
-                        label: '质量评分',
-                        value: evalData.qualityScore,
-                      },
-                      {
-                        key: 'deliveryScore',
-                        label: '交期评分',
-                        value: evalData.deliveryScore,
-                      },
-                      {
-                        key: 'cooperationScore',
-                        label: '配合度评分',
-                        value: evalData.cooperationScore,
-                      },
-                    ].map((item) => (
-                      <div key={item.key}>
-                        <label className="label">{item.label}</label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="range"
-                            min="1"
-                            max="10"
-                            value={item.value}
-                            onChange={(e) =>
-                              setEvalData({
-                                ...evalData,
-                                [item.key]: parseInt(e.target.value),
-                              })
-                            }
-                            className="flex-1"
-                          />
-                          <span className="w-8 text-center font-semibold text-primary-600">
-                            {item.value}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <label className="label">评价内容</label>
-                    <textarea
-                      className="input min-h-24"
-                      value={evalData.comment}
-                      onChange={(e) =>
-                        setEvalData({ ...evalData, comment: e.target.value })
-                      }
-                      placeholder="请输入合作评价..."
-                    />
-                  </div>
-                </div>
+          {isEdit && !showEvalForm && originalEvalData.current && (
+            <div className="text-sm text-gray-500">
+              <p>当前评分：质量 {originalEvalData.current.qualityScore} / 交期 {originalEvalData.current.deliveryScore} / 配合度 {originalEvalData.current.cooperationScore}</p>
+              {originalEvalData.current.comment && (
+                <p className="mt-1">"{originalEvalData.current.comment}"</p>
               )}
             </div>
-          </>
-        )}
+          )}
+        </div>
 
         <div className="flex justify-end gap-3">
           <button

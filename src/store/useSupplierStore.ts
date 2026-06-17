@@ -10,7 +10,7 @@ interface SupplierState {
   evaluations: Evaluation[];
   isInitialized: boolean;
   initData: () => void;
-  addSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  addSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt' | 'updatedAt'>) => Supplier;
   updateSupplier: (id: string, data: Partial<Supplier>) => void;
   deleteSupplier: (id: string) => void;
   getSupplierById: (id: string) => Supplier | undefined;
@@ -69,6 +69,7 @@ export const useSupplierStore = create<SupplierState>((set, get) => ({
     const suppliers = [...get().suppliers, newSupplier];
     set({ suppliers });
     setStorage('suppliers', suppliers);
+    return newSupplier;
   },
 
   updateSupplier: (id, data) => {
